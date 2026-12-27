@@ -1,0 +1,6 @@
+{
+  "name": "Recorte2D — Estúdio de Animação por Recortes",
+  "description": "App web de animação 2D estilo Pivot Animator para personagens com peças recortadas (sprites PNG), esqueleto FK/IK e exportação em JSON.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
