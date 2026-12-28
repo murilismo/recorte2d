@@ -1,6 +1,6 @@
 import { GIFEncoder, applyPalette, quantize } from 'gifenc';
 import JSZip from 'jszip';
-import { STUDIO_COLORS } from '../../core/constants';
+import { isFixedPartId, STUDIO_COLORS } from '../../core/constants';
 import { computeForwardKinematics } from '../../core/kinematics';
 import { renderCharacterParts } from '../../core/renderer';
 import { AnimationClip, CharacterProject, PoseFrame } from '../../core/types';
@@ -13,8 +13,10 @@ export async function preloadProjectImages(
   const cache = new Map<string, HTMLImageElement>();
   const dataUrls = new Set<string>();
 
-  for (const partId of project.camadas) {
-    const url = project.pecas[partId]?.imageDataUrl;
+  for (const layerId of project.camadas) {
+    const url = isFixedPartId(layerId)
+      ? project.pecas[layerId]?.imageDataUrl
+      : project.elementosExtras?.[layerId]?.imageDataUrl;
     if (url) dataUrls.add(url);
   }
 

@@ -39,6 +39,9 @@ export type PartId =
   | 'pe_tras'
   | 'arma';
 
+/** ID de qualquer camada: peça fixa do corpo ou elemento extra ("extra_...") */
+export type LayerId = string;
+
 export type IKChainId = 'braco_frente' | 'braco_tras' | 'perna_frente' | 'perna_tras';
 
 export interface BoneDefinition {
@@ -121,6 +124,14 @@ export interface PartConfig {
   visible: boolean;
 }
 
+export interface ExtraElementConfig extends Omit<PartConfig, 'id'> {
+  id: string;
+  /** Nome editável exibido na Oficina e exportado no JSON (ex.: "saia", "chapéu") */
+  nome: string;
+  /** Junta-mãe do esqueleto à qual o elemento acompanha movimento e rotação */
+  osso: JointId;
+}
+
 export interface PoseFrame {
   id: string;
   hipX: number;
@@ -143,9 +154,11 @@ export interface CharacterProject {
   criadoEm: number;
   atualizadoEm: number;
   escalaBase: number;
-  /** Ordem de desenho de TRÁS para a FRENTE (último item = na frente) */
-  camadas: PartId[];
+  /** Ordem de desenho de TRÁS para a FRENTE (último item = na frente); inclui peças fixas e extras */
+  camadas: string[];
   pecas: Record<PartId, PartConfig>;
+  /** Elementos extras livres (saia, chapéu, capa, cauda etc.) indexados por ID único */
+  elementosExtras?: Record<string, ExtraElementConfig>;
   animacoes: AnimationClip[];
 }
 
@@ -174,7 +187,7 @@ export interface SaveResult {
 }
 
 export interface PartDrawBox {
-  partId: PartId;
+  partId: string;
   boneId: JointId;
   /** Centro geométrico do sprite no espaço local do osso (antes de girar pelo osso) */
   width: number;

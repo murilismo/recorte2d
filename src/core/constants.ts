@@ -46,6 +46,18 @@ export const APP_CONFIG = {
   JSON_WARN_BYTES: 2.5 * 1024 * 1024,
 } as const;
 
+export const EXTRA_ELEMENT_DEFAULTS = {
+  ID_PREFIX: 'extra_',
+  DEFAULT_NAME: 'elemento',
+  DEFAULT_BONE: 'quadril' as JointId,
+  DEFAULT_WIDTH: 66,
+  DEFAULT_HEIGHT: 66,
+  DEFAULT_PIVOT_X: 0.5,
+  DEFAULT_PIVOT_Y: 0.16,
+  FALLBACK_COLOR: '#4D2B4A',
+  FALLBACK_STROKE: '#FF2EC4',
+} as const;
+
 export const VISUAL_METRICS = {
   /** Raio visual da bolinha da junta (px na tela) */
   JOINT_RADIUS: 6.5,
@@ -568,6 +580,10 @@ export const PART_MAP: Record<PartId, PartDefinition> = PART_DEFINITIONS.reduce(
   },
   {} as Record<PartId, PartDefinition>
 );
+
+export function isFixedPartId(id: string): id is PartId {
+  return Object.prototype.hasOwnProperty.call(PART_MAP, id);
+}
 
 /**
  * Ordem padrão de desenho (índice 0 = atrás, último índice = na frente).

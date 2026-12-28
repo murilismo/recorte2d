@@ -5,18 +5,26 @@ import {
   Eye,
   EyeOff,
   GripVertical,
+  Plus,
   Upload,
 } from 'lucide-react';
-import { PART_MAP } from '../../core/constants';
-import { CharacterProject, PartConfig, PartId } from '../../core/types';
+import {
+  BONE_MAP,
+  EXTRA_ELEMENT_DEFAULTS,
+  PART_MAP,
+  isFixedPartId,
+} from '../../core/constants';
+import { CharacterProject } from '../../core/types';
+import { LayerPatch } from './OficinaCanvas';
 
 interface PartsLayerPanelProps {
   project: CharacterProject;
-  selectedPartId: PartId;
-  onSelectPart: (partId: PartId) => void;
-  onReorderLayers: (newLayersBackToFront: PartId[]) => void;
-  onUpdatePart: (partId: PartId, patch: Partial<PartConfig>) => void;
-  onUploadImage: (partId: PartId, file: File) => void;
+  selectedPartId: string;
+  onSelectPart: (layerId: string) => void;
+  onReorderLayers: (newLayersBackToFront: string[]) => void;
+  onUpdatePart: (layerId: string, patch: LayerPatch) => void;
+  onUploadImage: (layerId: string, file: File) => void;
+  onAddExtraElement: () => void;
 }
 
 export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
@@ -26,11 +34,12 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
   onReorderLayers,
   onUpdatePart,
   onUploadImage,
+  onAddExtraElement,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const uploadTargetRef = useRef<PartId | null>(null);
+  const uploadTargetRef = useRef<string | null>(null);
 
-  const [dragPartId, setDragPartId] = useState<PartId | null>(null);
+  const [dragPartId, setDragPartId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -38,8 +47,33 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
   // "o que está acima desenha na frente".
   const displayLayers = [...project.camadas].reverse();
 
-  const triggerUpload = (partId: PartId) => {
-    uploadTargetRef.current = partId;
+  const getLayerMeta = (layerId: string) => {
+    if (isFixedPartId(layerId)) {
+      const def = PART_MAP[layerId];
+      const cfg = project.pecas[layerId];
+      return {
+        isExtra: false,
+        label: def.label,
+        subtitle: cfg?.imageDataUrl ? 'Sprite PNG' : 'Forma simples',
+        color: def.fallbackColor,
+        stroke: def.fallbackStroke,
+        config: cfg,
+      };
+    }
+    const extra = project.elementosExtras?.[layerId];
+    const boneLabel = extra ? BONE_MAP[extra.osso]?.label ?? extra.osso : 'Quadril';
+    return {
+      isExtra: true,
+      label: extra?.nome ?? EXTRA_ELEMENT_DEFAULTS.DEFAULT_NAME,
+      subtitle: `Extra · ${boneLabel}`,
+      color: EXTRA_ELEMENT_DEFAULTS.FALLBACK_COLOR,
+      stroke: EXTRA_ELEMENT_DEFAULTS.FALLBACK_STROKE,
+      config: extra,
+    };
+  };
+
+  const triggerUpload = (layerId: string) => {
+    uploadTargetRef.current = layerId;
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
       fileInputRef.current.click();
@@ -71,12 +105,12 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
   // Arraste de camadas funcionando igual no mouse e no toque via Pointer Events
   const handleGripPointerDown = (
     e: React.PointerEvent<HTMLButtonElement>,
-    partId: PartId,
+    layerId: string,
     displayIdx: number
   ) => {
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    setDragPartId(partId);
+    setDragPartId(layerId);
     setDropIndex(displayIdx);
   };
 
@@ -122,6 +156,11 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
     setDropIndex(null);
   };
 
+  const pngCount = project.camadas.filter((id) => {
+    const meta = getLayerMeta(id);
+    return Boolean(meta.config?.imageDataUrl);
+  }).length;
+
   return (
     <div className="flex h-full flex-col">
       <input
@@ -132,43 +171,55 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
         onChange={handleFileChange}
       />
 
-      <div className="flex items-center justify-between border-b border-[#2A3042] px-4 py-3">
-        <div>
-          <h2 className="font-[var(--font-display)] text-sm font-semibold text-[#E6E9F2]">
-            Peças e Camadas
-          </h2>
-          <p className="text-[11px] text-[#9AA3B8]">
-            Acima desenha na frente
-          </p>
+      <div className="space-y-2.5 border-b border-[#2A3042] px-4 py-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="font-[var(--font-display)] text-sm font-semibold text-[#E6E9F2]">
+              Peças e Camadas
+            </h2>
+            <p className="text-[11px] text-[#9AA3B8]">
+              Acima desenha na frente
+            </p>
+          </div>
+          <span className="font-[var(--font-mono)] text-xs text-[#9AA3B8] tabular-nums">
+            {pngCount}/{project.camadas.length} PNG
+          </span>
         </div>
-        <span className="font-[var(--font-mono)] text-xs text-[#9AA3B8] tabular-nums">
-          {project.camadas.filter((id) => project.pecas[id]?.imageDataUrl).length}/
-          {project.camadas.length} PNG
-        </span>
+
+        <button
+          type="button"
+          onClick={onAddExtraElement}
+          className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#FF2EC4]/55 bg-[#FF2EC4]/10 px-3 text-xs font-medium text-[#FF2EC4] transition-colors hover:bg-[#FF2EC4]/20"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Adicionar elemento
+        </button>
       </div>
 
       <div
         ref={listRef}
         className="studio-scroll flex-1 overflow-y-auto px-2 py-2"
       >
-        {displayLayers.map((partId, idx) => {
-          const def = PART_MAP[partId];
-          const cfg = project.pecas[partId];
-          const isSelected = partId === selectedPartId;
-          const isDragging = dragPartId === partId;
+        {displayLayers.map((layerId, idx) => {
+          const meta = getLayerMeta(layerId);
+          const cfg = meta.config;
+          if (!cfg) return null;
+
+          const isSelected = layerId === selectedPartId;
+          const isDragging = dragPartId === layerId;
           const isDropTarget = dragPartId !== null && dropIndex === idx && !isDragging;
 
           return (
             <div
-              key={partId}
-              data-layer-row={partId}
-              onClick={() => onSelectPart(partId)}
+              key={layerId}
+              data-layer-row={layerId}
+              onClick={() => onSelectPart(layerId)}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  onSelectPart(partId);
+                  onSelectPart(layerId);
                 }
               }}
               className={`group flex min-h-[46px] items-center gap-1.5 rounded-lg border px-1.5 py-1 transition-colors ${
@@ -184,9 +235,9 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
               {/* Alça de arraste (toque e mouse) */}
               <button
                 type="button"
-                aria-label={`Arrastar camada ${def.label}`}
+                aria-label={`Arrastar camada ${meta.label}`}
                 title="Arraste para reordenar"
-                onPointerDown={(e) => handleGripPointerDown(e, partId, idx)}
+                onPointerDown={(e) => handleGripPointerDown(e, layerId, idx)}
                 onPointerMove={handleGripPointerMove}
                 onPointerUp={handleGripPointerUp}
                 onPointerCancel={handleGripPointerUp}
@@ -199,34 +250,42 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
               <div
                 className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded border border-[#2A3042]"
                 style={{
-                  backgroundColor: cfg?.imageDataUrl ? '#0E1016' : def.fallbackColor,
+                  backgroundColor: cfg.imageDataUrl ? '#0E1016' : meta.color,
                 }}
               >
-                {cfg?.imageDataUrl ? (
+                {cfg.imageDataUrl ? (
                   <img
                     src={cfg.imageDataUrl}
-                    alt={def.label}
+                    alt={meta.label}
                     className="h-full w-full object-contain"
                   />
                 ) : (
                   <span
                     className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: def.fallbackStroke }}
+                    style={{ backgroundColor: meta.stroke }}
                   />
                 )}
               </div>
 
-              {/* Nome da peça */}
+              {/* Nome da peça / elemento extra */}
               <div className="min-w-0 flex-1 pl-0.5">
                 <div
                   className={`truncate text-xs font-medium ${
-                    isSelected ? 'text-[#FFFFFF]' : cfg?.visible ? 'text-[#E6E9F2]' : 'text-[#9AA3B8]/60 line-through'
+                    isSelected
+                      ? 'text-[#FFFFFF]'
+                      : cfg.visible
+                      ? 'text-[#E6E9F2]'
+                      : 'text-[#9AA3B8]/60 line-through'
                   }`}
                 >
-                  {def.label}
+                  {meta.label}
                 </div>
-                <div className="truncate text-[10px] text-[#9AA3B8]">
-                  {cfg?.imageDataUrl ? 'Sprite PNG' : 'Forma simples'}
+                <div
+                  className={`truncate text-[10px] ${
+                    meta.isExtra ? 'text-[#FF2EC4]/85' : 'text-[#9AA3B8]'
+                  }`}
+                >
+                  {meta.subtitle}
                 </div>
               </div>
 
@@ -234,7 +293,7 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
               <div className="flex shrink-0 items-center">
                 <button
                   type="button"
-                  aria-label={`Trazer ${def.label} para frente`}
+                  aria-label={`Trazer ${meta.label} para frente`}
                   title="Subir camada (para frente)"
                   disabled={idx === 0}
                   onClick={(e) => {
@@ -247,7 +306,7 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
                 </button>
                 <button
                   type="button"
-                  aria-label={`Enviar ${def.label} para trás`}
+                  aria-label={`Enviar ${meta.label} para trás`}
                   title="Descer camada (para trás)"
                   disabled={idx === displayLayers.length - 1}
                   onClick={(e) => {
@@ -263,12 +322,12 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
               {/* Upload rápido PNG */}
               <button
                 type="button"
-                aria-label={`Enviar PNG para ${def.label}`}
+                aria-label={`Enviar PNG para ${meta.label}`}
                 title="Enviar PNG transparente"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSelectPart(partId);
-                  triggerUpload(partId);
+                  onSelectPart(layerId);
+                  triggerUpload(layerId);
                 }}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-[#7FD4FF] hover:bg-[#7FD4FF]/15"
               >
@@ -278,19 +337,19 @@ export const PartsLayerPanel: React.FC<PartsLayerPanelProps> = ({
               {/* Visibilidade */}
               <button
                 type="button"
-                aria-label={cfg?.visible ? `Ocultar ${def.label}` : `Mostrar ${def.label}`}
-                title={cfg?.visible ? 'Ocultar peça' : 'Mostrar peça'}
+                aria-label={cfg.visible ? `Ocultar ${meta.label}` : `Mostrar ${meta.label}`}
+                title={cfg.visible ? 'Ocultar peça' : 'Mostrar peça'}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onUpdatePart(partId, { visible: !cfg?.visible });
+                  onUpdatePart(layerId, { visible: !cfg.visible });
                 }}
                 className={`flex h-8 w-8 shrink-0 items-center justify-center rounded ${
-                  cfg?.visible
+                  cfg.visible
                     ? 'text-[#9AA3B8] hover:bg-[#2A3042]/70 hover:text-[#E6E9F2]'
                     : 'text-[#FF2EC4] hover:bg-[#FF2EC4]/15'
                 }`}
               >
-                {cfg?.visible ? (
+                {cfg.visible ? (
                   <Eye className="h-3.5 w-3.5" />
                 ) : (
                   <EyeOff className="h-3.5 w-3.5" />

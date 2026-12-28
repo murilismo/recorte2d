@@ -1,5 +1,16 @@
-import { ALL_JOINT_IDS, APP_CONFIG, BONE_MAP, IK_CHAINS, PART_MAP, SKELETON_BONES } from './constants';
 import {
+  ALL_JOINT_IDS,
+  APP_CONFIG,
+  BONE_MAP,
+  EXTRA_ELEMENT_DEFAULTS,
+  IK_CHAINS,
+  PART_MAP,
+  SKELETON_BONES,
+  isFixedPartId,
+} from './constants';
+import {
+  CharacterProject,
+  ExtraElementConfig,
   IKChainId,
   JointId,
   PartConfig,
@@ -314,6 +325,74 @@ export function computePartDrawBox(
     worldAngleRad,
     worldAngleDeg,
   };
+}
+
+/**
+ * Calcula a caixa e transformação mundial de um elemento extra livre preso a uma junta escolhida.
+ */
+export function computeExtraDrawBox(
+  extra: ExtraElementConfig,
+  fk: Record<JointId, WorldBoneTransform>,
+  baseScale = 1
+): PartDrawBox {
+  const bone = fk[extra.osso] ?? fk.quadril;
+
+  let width: number;
+  let height: number;
+
+  if (extra.imageDataUrl && extra.imageWidth > 0 && extra.imageHeight > 0) {
+    const maxDim = Math.max(extra.imageWidth, extra.imageHeight);
+    const refLength = EXTRA_ELEMENT_DEFAULTS.DEFAULT_WIDTH * 1.15;
+    const fitFactor = refLength / maxDim;
+    width = extra.imageWidth * fitFactor * extra.scale * baseScale;
+    height = extra.imageHeight * fitFactor * extra.scale * baseScale;
+  } else {
+    width = EXTRA_ELEMENT_DEFAULTS.DEFAULT_WIDTH * extra.scale * baseScale;
+    height = EXTRA_ELEMENT_DEFAULTS.DEFAULT_HEIGHT * extra.scale * baseScale;
+  }
+
+  const pivotPxX = width * extra.pivotX;
+  const pivotPxY = height * extra.pivotY;
+
+  const cosB = Math.cos(bone.worldAngleRad);
+  const sinB = Math.sin(bone.worldAngleRad);
+  const offX = extra.offsetX * baseScale;
+  const offY = extra.offsetY * baseScale;
+
+  const worldPivotX = bone.anchorX + offX * cosB - offY * sinB;
+  const worldPivotY = bone.anchorY + offX * sinB + offY * cosB;
+
+  const worldAngleDeg = bone.worldAngleDeg + extra.rotation;
+  const worldAngleRad = degToRad(worldAngleDeg);
+
+  return {
+    partId: extra.id,
+    boneId: bone.id,
+    width,
+    height,
+    pivotPxX,
+    pivotPxY,
+    worldPivotX,
+    worldPivotY,
+    worldAngleRad,
+    worldAngleDeg,
+  };
+}
+
+/** Resolve a caixa de desenho tanto para peças fixas do corpo quanto para elementos extras */
+export function computeLayerDrawBox(
+  layerId: string,
+  project: CharacterProject,
+  fk: Record<JointId, WorldBoneTransform>
+): PartDrawBox | null {
+  if (isFixedPartId(layerId)) {
+    const cfg = project.pecas[layerId];
+    if (!cfg) return null;
+    return computePartDrawBox(layerId, cfg, fk, project.escalaBase);
+  }
+  const extra = project.elementosExtras?.[layerId];
+  if (!extra) return null;
+  return computeExtraDrawBox(extra, fk, project.escalaBase);
 }
 
 /** Converte um ponto do mundo para coordenadas locais (0..width, 0..height) da peça */

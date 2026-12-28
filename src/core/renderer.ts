@@ -1,14 +1,16 @@
 import {
   APP_CONFIG,
   BONE_MAP,
+  EXTRA_ELEMENT_DEFAULTS,
   PART_MAP,
   SKELETON_BONES,
   STUDIO_COLORS,
   VISUAL_METRICS,
+  isFixedPartId,
 } from './constants';
 import {
   computeForwardKinematics,
-  computePartDrawBox,
+  computeLayerDrawBox,
   partLocalOffsetToWorld,
 } from './kinematics';
 import {
@@ -33,8 +35,8 @@ export interface RenderStageOptions {
   project: CharacterProject;
   pose: PoseFrame;
   tool: OficinaTool;
-  selectedPartId: PartId | null;
-  hoveredPartId: PartId | null;
+  selectedPartId: string | null;
+  hoveredPartId: string | null;
   selectedJointId: JointId | null;
   hoveredJointId: JointId | null;
   kinematicsMode: KinematicsMode;
@@ -526,6 +528,34 @@ function drawPartGizmo(
   ctx.restore();
 }
 
+function drawExtraFallbackShape(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  alpha = 1
+): void {
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.fillStyle = EXTRA_ELEMENT_DEFAULTS.FALLBACK_COLOR;
+  ctx.strokeStyle = EXTRA_ELEMENT_DEFAULTS.FALLBACK_STROKE;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, width, height, Math.min(width, height) * 0.22);
+  ctx.fill();
+  ctx.stroke();
+
+  // Cruz guia sutil no centro para facilitar visualizar rotação e pivô
+  ctx.strokeStyle = 'rgba(255, 46, 196, 0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(width * 0.25, height * 0.5);
+  ctx.lineTo(width * 0.75, height * 0.5);
+  ctx.moveTo(width * 0.5, height * 0.25);
+  ctx.lineTo(width * 0.5, height * 0.75);
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function renderCharacterParts(
   ctx: CanvasRenderingContext2D,
   project: CharacterProject,
@@ -533,15 +563,19 @@ export function renderCharacterParts(
   imageCache: Map<string, HTMLImageElement>,
   alpha = 1,
   onImageLoad?: () => void
-): Record<PartId, PartDrawBox> {
-  const boxes = {} as Record<PartId, PartDrawBox>;
+): Record<string, PartDrawBox> {
+  const boxes: Record<string, PartDrawBox> = {};
 
-  for (const partId of project.camadas) {
-    const config = project.pecas[partId];
+  for (const layerId of project.camadas) {
+    const fixed = isFixedPartId(layerId);
+    const config = fixed
+      ? project.pecas[layerId]
+      : project.elementosExtras?.[layerId];
     if (!config) continue;
 
-    const box = computePartDrawBox(partId, config, fk, project.escalaBase);
-    boxes[partId] = box;
+    const box = computeLayerDrawBox(layerId, project, fk);
+    if (!box) continue;
+    boxes[layerId] = box;
     if (!config.visible) continue;
 
     ctx.save();
@@ -554,11 +588,15 @@ export function renderCharacterParts(
       if (img) {
         ctx.globalAlpha *= alpha;
         ctx.drawImage(img, 0, 0, box.width, box.height);
+      } else if (fixed) {
+        drawFallbackShape(ctx, layerId, box.width, box.height, alpha * 0.6);
       } else {
-        drawFallbackShape(ctx, partId, box.width, box.height, alpha * 0.6);
+        drawExtraFallbackShape(ctx, box.width, box.height, alpha * 0.6);
       }
+    } else if (fixed) {
+      drawFallbackShape(ctx, layerId, box.width, box.height, alpha);
     } else {
-      drawFallbackShape(ctx, partId, box.width, box.height, alpha);
+      drawExtraFallbackShape(ctx, box.width, box.height, alpha);
     }
 
     ctx.restore();
@@ -625,7 +663,7 @@ export function renderStage(
   onImageLoad?: () => void
 ): {
   fk: Record<JointId, WorldBoneTransform>;
-  boxes: Record<PartId, PartDrawBox>;
+  boxes: Record<string, PartDrawBox>;
 } {
   const {
     ctx,
@@ -729,7 +767,10 @@ export function renderStage(
     // Contorno sutil no hover em modo Ajustar
     if (tool === 'ajustar' && hoveredPartId && hoveredPartId !== selectedPartId) {
       const hBox = boxes[hoveredPartId];
-      if (hBox && project.pecas[hoveredPartId]?.visible) {
+      const hVisible = isFixedPartId(hoveredPartId)
+        ? project.pecas[hoveredPartId]?.visible
+        : project.elementosExtras?.[hoveredPartId]?.visible;
+      if (hBox && hVisible) {
         const { corners } = getGizmoHandles(hBox, zoom);
         ctx.save();
         ctx.strokeStyle = 'rgba(127, 212, 255, 0.35)';

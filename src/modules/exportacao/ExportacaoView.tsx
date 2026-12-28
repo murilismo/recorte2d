@@ -216,10 +216,14 @@ export const ExportacaoView: React.FC<ExportacaoViewProps> = ({
 
       if (result.kind === 'personagem') {
         onImportCharacter(result.character);
-        const pngs = Object.values(result.character.pecas).filter((p) => p.imageDataUrl).length;
+        const fixedPngs = Object.values(result.character.pecas).filter((p) => p.imageDataUrl).length;
+        const extraPngs = Object.values(result.character.elementosExtras ?? {}).filter((e) => e.imageDataUrl).length;
+        const extrasCount = Object.keys(result.character.elementosExtras ?? {}).length;
+        const pngs = fixedPngs + extraPngs;
+        const extrasLabel = extrasCount > 0 ? ` · ${extrasCount} ${extrasCount === 1 ? 'extra' : 'extras'}` : '';
         setImportFeedback({
           kind: 'ok',
-          text: `Personagem "${result.character.nome}" restaurado (${pngs} PNG · ${result.character.animacoes.length} animações).`,
+          text: `Personagem "${result.character.nome}" restaurado (${pngs} PNG${extrasLabel} · ${result.character.animacoes.length} animações).`,
         });
         onNotify(`Importado: ${result.character.nome}`);
       } else {
@@ -627,6 +631,7 @@ export const ExportacaoView: React.FC<ExportacaoViewProps> = ({
               <div><span className="text-[#7FD4FF]">personagem.camadas</span>: ordem trás → frente</div>
               <div><span className="text-[#7FD4FF]">personagem.esqueleto</span>: pai, anguloRepouso, ancoraX/Y, comprimento</div>
               <div><span className="text-[#7FD4FF]">personagem.pecas[id]</span>: imagem (base64), largura/alturaOriginal, offsetX/Y, escala, rotacaoBase, pivoX/Y, visivel</div>
+              <div><span className="text-[#7FD4FF]">personagem.elementosExtras[id]</span>: nome, osso, imagem, largura/alturaOriginal, offsetX/Y, escala, rotacaoBase, pivoX/Y, visivel</div>
               <div><span className="text-[#7FD4FF]">animacoes[].quadros[]</span>: quadrilX/Y e angulos[junta]</div>
             </div>
           </section>

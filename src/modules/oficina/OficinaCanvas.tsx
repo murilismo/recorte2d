@@ -4,12 +4,13 @@ import {
   BONE_MAP,
   SKELETON_BONES,
   VISUAL_METRICS,
+  isFixedPartId,
 } from '../../core/constants';
 import {
   applyBoneDrag,
   clamp,
   computeForwardKinematics,
-  computePartDrawBox,
+  computeLayerDrawBox,
   hitTestPart,
   normalizeDeg,
   radToDeg,
@@ -19,20 +20,22 @@ import {
 import { getGizmoHandles, renderStage } from '../../core/renderer';
 import {
   CharacterProject,
+  ExtraElementConfig,
   IKChainId,
   JointId,
   KinematicsMode,
   OficinaTool,
   PartConfig,
-  PartId,
   PoseFrame,
 } from '../../core/types';
+
+export type LayerPatch = Partial<PartConfig> & Partial<Pick<ExtraElementConfig, 'nome' | 'osso'>>;
 
 interface OficinaCanvasProps {
   project: CharacterProject;
   pose: PoseFrame;
   tool: OficinaTool;
-  selectedPartId: PartId;
+  selectedPartId: string;
   selectedJointId: JointId | null;
   kinematicsMode: KinematicsMode;
   ikBendFlips: Partial<Record<IKChainId, 1 | -1>>;
@@ -41,9 +44,9 @@ interface OficinaCanvasProps {
   zoom: number;
   resetCameraTrigger: number;
   onZoomChange: (zoom: number) => void;
-  onSelectPart: (partId: PartId) => void;
+  onSelectPart: (partId: string) => void;
   onSelectJoint: (jointId: JointId | null) => void;
-  onUpdatePart: (partId: PartId, patch: Partial<PartConfig>) => void;
+  onUpdatePart: (partId: string, patch: LayerPatch) => void;
   onUpdatePose: (pose: PoseFrame) => void;
 }
 
@@ -52,7 +55,7 @@ type DragState =
   | { kind: 'joint'; jointId: JointId }
   | {
       kind: 'part-move';
-      partId: PartId;
+      partId: string;
       startWorldX: number;
       startWorldY: number;
       startOffsetX: number;
@@ -61,7 +64,7 @@ type DragState =
     }
   | {
       kind: 'part-scale';
-      partId: PartId;
+      partId: string;
       pivotWorldX: number;
       pivotWorldY: number;
       startDist: number;
@@ -69,7 +72,7 @@ type DragState =
     }
   | {
       kind: 'part-rotate';
-      partId: PartId;
+      partId: string;
       pivotWorldX: number;
       pivotWorldY: number;
       startPointerDeg: number;
@@ -100,7 +103,7 @@ export const OficinaCanvas: React.FC<OficinaCanvasProps> = ({
 
   const [size, setSize] = useState({ width: 800, height: 520 });
   const [camera, setCamera] = useState({ x: 400, y: 400 });
-  const [hoveredPartId, setHoveredPartId] = useState<PartId | null>(null);
+  const [hoveredPartId, setHoveredPartId] = useState<string | null>(null);
   const [hoveredJointId, setHoveredJointId] = useState<JointId | null>(null);
   const [pointerWorld, setPointerWorld] = useState<{ x: number; y: number } | null>(null);
   const [renderTick, setRenderTick] = useState(0);
@@ -248,32 +251,41 @@ export const OficinaCanvas: React.FC<OficinaCanvasProps> = ({
     [pose, project.escalaBase, zoom]
   );
 
+  const getLayerConfig = useCallback(
+    (layerId: string) =>
+      isFixedPartId(layerId)
+        ? project.pecas[layerId]
+        : project.elementosExtras?.[layerId],
+    [project]
+  );
+
   const findTopPartAt = useCallback(
-    (worldX: number, worldY: number): PartId | null => {
+    (worldX: number, worldY: number): string | null => {
       const fk = computeForwardKinematics(pose, project.escalaBase);
       const pad = 8 / Math.max(zoom, 0.35);
 
       // Percorre de cima (frente) para baixo (trás)
       for (let i = project.camadas.length - 1; i >= 0; i--) {
-        const partId = project.camadas[i];
-        const cfg = project.pecas[partId];
+        const layerId = project.camadas[i];
+        const cfg = getLayerConfig(layerId);
         if (!cfg || !cfg.visible) continue;
-        const box = computePartDrawBox(partId, cfg, fk, project.escalaBase);
-        if (hitTestPart(worldX, worldY, box, pad)) {
-          return partId;
+        const box = computeLayerDrawBox(layerId, project, fk);
+        if (box && hitTestPart(worldX, worldY, box, pad)) {
+          return layerId;
         }
       }
       return null;
     },
-    [pose, project, zoom]
+    [pose, project, zoom, getLayerConfig]
   );
 
   const applyPivotAtWorld = useCallback(
     (worldX: number, worldY: number) => {
-      const cfg = project.pecas[selectedPartId];
+      const cfg = getLayerConfig(selectedPartId);
       if (!cfg) return;
       const fk = computeForwardKinematics(pose, project.escalaBase);
-      const box = computePartDrawBox(selectedPartId, cfg, fk, project.escalaBase);
+      const box = computeLayerDrawBox(selectedPartId, project, fk);
+      if (!box) return;
       const bone = fk[box.boneId];
       const { normX, normY } = worldToPartLocal(worldX, worldY, box);
 
@@ -359,72 +371,76 @@ export const OficinaCanvas: React.FC<OficinaCanvasProps> = ({
 
     // Modo Ajustar Peça: primeiro testa alças de escala e rotação da peça selecionada
     const fk = computeForwardKinematics(pose, project.escalaBase);
-    const selCfg = project.pecas[selectedPartId];
+    const selCfg = getLayerConfig(selectedPartId);
     if (selCfg) {
-      const box = computePartDrawBox(selectedPartId, selCfg, fk, project.escalaBase);
-      const handles = getGizmoHandles(box, zoom);
-      const hitR = VISUAL_METRICS.GIZMO_HIT_RADIUS / Math.max(zoom, 0.35);
+      const box = computeLayerDrawBox(selectedPartId, project, fk);
+      if (box) {
+        const handles = getGizmoHandles(box, zoom);
+        const hitR = VISUAL_METRICS.GIZMO_HIT_RADIUS / Math.max(zoom, 0.35);
 
-      if (Math.hypot(worldX - handles.scaleHandle.x, worldY - handles.scaleHandle.y) <= hitR) {
-        dragRef.current = {
-          kind: 'part-scale',
-          partId: selectedPartId,
-          pivotWorldX: box.worldPivotX,
-          pivotWorldY: box.worldPivotY,
-          startDist: Math.max(
-            Math.hypot(worldX - box.worldPivotX, worldY - box.worldPivotY),
-            12
-          ),
-          startScale: selCfg.scale,
-        };
-        return;
+        if (Math.hypot(worldX - handles.scaleHandle.x, worldY - handles.scaleHandle.y) <= hitR) {
+          dragRef.current = {
+            kind: 'part-scale',
+            partId: selectedPartId,
+            pivotWorldX: box.worldPivotX,
+            pivotWorldY: box.worldPivotY,
+            startDist: Math.max(
+              Math.hypot(worldX - box.worldPivotX, worldY - box.worldPivotY),
+              12
+            ),
+            startScale: selCfg.scale,
+          };
+          return;
+        }
+
+        if (Math.hypot(worldX - handles.rotateHandle.x, worldY - handles.rotateHandle.y) <= hitR) {
+          dragRef.current = {
+            kind: 'part-rotate',
+            partId: selectedPartId,
+            pivotWorldX: box.worldPivotX,
+            pivotWorldY: box.worldPivotY,
+            startPointerDeg: radToDeg(
+              Math.atan2(worldY - box.worldPivotY, worldX - box.worldPivotX)
+            ),
+            startRotation: selCfg.rotation,
+          };
+          return;
+        }
+
+        // Se clicar dentro da própria peça selecionada, move ela diretamente
+        if (selCfg.visible && hitTestPart(worldX, worldY, box, 8 / Math.max(zoom, 0.35))) {
+          dragRef.current = {
+            kind: 'part-move',
+            partId: selectedPartId,
+            startWorldX: worldX,
+            startWorldY: worldY,
+            startOffsetX: selCfg.offsetX,
+            startOffsetY: selCfg.offsetY,
+            boneAngleRad: fk[box.boneId].worldAngleRad,
+          };
+          return;
+        }
       }
+    }
 
-      if (Math.hypot(worldX - handles.rotateHandle.x, worldY - handles.rotateHandle.y) <= hitR) {
-        dragRef.current = {
-          kind: 'part-rotate',
-          partId: selectedPartId,
-          pivotWorldX: box.worldPivotX,
-          pivotWorldY: box.worldPivotY,
-          startPointerDeg: radToDeg(
-            Math.atan2(worldY - box.worldPivotY, worldX - box.worldPivotX)
-          ),
-          startRotation: selCfg.rotation,
-        };
-        return;
-      }
-
-      // Se clicar dentro da própria peça selecionada, move ela diretamente
-      if (selCfg.visible && hitTestPart(worldX, worldY, box, 8 / Math.max(zoom, 0.35))) {
+    // Se clicar em outra peça ou elemento extra, seleciona e já permite arrastar
+    const hitPart = findTopPartAt(worldX, worldY);
+    if (hitPart) {
+      onSelectPart(hitPart);
+      const targetCfg = getLayerConfig(hitPart);
+      const box = computeLayerDrawBox(hitPart, project, fk);
+      if (targetCfg && box) {
         dragRef.current = {
           kind: 'part-move',
-          partId: selectedPartId,
+          partId: hitPart,
           startWorldX: worldX,
           startWorldY: worldY,
-          startOffsetX: selCfg.offsetX,
-          startOffsetY: selCfg.offsetY,
+          startOffsetX: targetCfg.offsetX,
+          startOffsetY: targetCfg.offsetY,
           boneAngleRad: fk[box.boneId].worldAngleRad,
         };
         return;
       }
-    }
-
-    // Se clicar em outra peça, seleciona e já permite arrastar
-    const hitPart = findTopPartAt(worldX, worldY);
-    if (hitPart) {
-      onSelectPart(hitPart);
-      const targetCfg = project.pecas[hitPart];
-      const box = computePartDrawBox(hitPart, targetCfg, fk, project.escalaBase);
-      dragRef.current = {
-        kind: 'part-move',
-        partId: hitPart,
-        startWorldX: worldX,
-        startWorldY: worldY,
-        startOffsetX: targetCfg.offsetX,
-        startOffsetY: targetCfg.offsetY,
-        boneAngleRad: fk[box.boneId].worldAngleRad,
-      };
-      return;
     }
 
     // Fundo vazio: pan

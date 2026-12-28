@@ -1,7 +1,9 @@
 import {
   ALL_JOINT_IDS,
   APP_CONFIG,
+  BONE_MAP,
   DEFAULT_LAYER_ORDER,
+  EXTRA_ELEMENT_DEFAULTS,
   PART_DEFINITIONS,
   PART_MAP,
   SKELETON_BONES,
@@ -10,6 +12,7 @@ import { createDefaultPartConfig, createUniqueName, makeId } from '../../core/st
 import {
   AnimationClip,
   CharacterProject,
+  ExtraElementConfig,
   JointId,
   PartConfig,
   PartId,
@@ -46,6 +49,11 @@ export interface ExportedPart {
   visivel: boolean;
 }
 
+export interface ExportedExtraElement extends ExportedPart {
+  id: string;
+  nome: string;
+}
+
 export interface ExportedFrame {
   quadrilX: number;
   quadrilY: number;
@@ -70,10 +78,11 @@ export interface ExportedCharacterPayload {
   personagem: {
     nome: string;
     escalaBase: number;
-    /** Ordem de desenho de TRÁS para a FRENTE (último item = na frente) */
-    camadas: PartId[];
+    /** Ordem de desenho de TRÁS para a FRENTE (último item = na frente), incluindo peças fixas e elementos extras */
+    camadas: string[];
     esqueleto: ExportedSkeletonBone[];
     pecas: Record<PartId, ExportedPart>;
+    elementosExtras?: Record<string, ExportedExtraElement>;
   };
   animacoes: ExportedAnimation[];
 }
@@ -94,7 +103,7 @@ export type AnyExportedPayload =
   | ExportedAnimationsOnlyPayload;
 
 export interface HeavyPartInfo {
-  partId: PartId;
+  partId: string;
   label: string;
   bytes: number;
 }
@@ -151,6 +160,26 @@ export function buildCharacterExportPayload(
     };
   }
 
+  const elementosExtras: Record<string, ExportedExtraElement> = {};
+  for (const [id, extra] of Object.entries(project.elementosExtras ?? {})) {
+    elementosExtras[id] = {
+      id: extra.id,
+      nome: extra.nome,
+      osso: extra.osso,
+      imagem: extra.imageDataUrl,
+      nomeArquivo: extra.fileName,
+      larguraOriginal: extra.imageWidth,
+      alturaOriginal: extra.imageHeight,
+      offsetX: roundNum(extra.offsetX, 2),
+      offsetY: roundNum(extra.offsetY, 2),
+      escala: roundNum(extra.scale, 4),
+      rotacaoBase: roundNum(extra.rotation, 2),
+      pivoX: roundNum(extra.pivotX, 4),
+      pivoY: roundNum(extra.pivotY, 4),
+      visivel: extra.visible,
+    };
+  }
+
   return {
     formato: APP_CONFIG.EXPORT_FORMAT_NAME,
     versao: APP_CONFIG.EXPORT_SCHEMA_VERSION,
@@ -172,6 +201,7 @@ export function buildCharacterExportPayload(
         comprimento: b.length,
       })),
       pecas,
+      ...(Object.keys(elementosExtras).length > 0 ? { elementosExtras } : {}),
     },
     animacoes: project.animacoes.map(serializeAnimation),
   };
@@ -200,11 +230,20 @@ export function analyzeCharacterJsonSize(
   const serialized = JSON.stringify(payload);
   const totalBytes = new Blob([serialized]).size;
 
-  const partsWithSize: HeavyPartInfo[] = PART_DEFINITIONS.map((def) => {
+  const fixedSizes: HeavyPartInfo[] = PART_DEFINITIONS.map((def) => {
     const img = project.pecas[def.id]?.imageDataUrl;
     const bytes = img ? new Blob([img]).size : 0;
     return { partId: def.id, label: def.label, bytes };
-  })
+  });
+
+  const extraSizes: HeavyPartInfo[] = Object.values(project.elementosExtras ?? {}).map(
+    (extra) => {
+      const bytes = extra.imageDataUrl ? new Blob([extra.imageDataUrl]).size : 0;
+      return { partId: extra.id, label: extra.nome, bytes };
+    }
+  );
+
+  const partsWithSize = [...fixedSizes, ...extraSizes]
     .filter((item) => item.bytes > 0)
     .sort((a, b) => b.bytes - a.bytes)
     .slice(0, 4);
@@ -417,17 +456,98 @@ export function parseImportedJson(
       };
     }
 
-    const validPartSet = new Set(Object.keys(PART_MAP) as PartId[]);
+    // Elementos extras livres (opcional para compatibilidade com JSONs antigos)
+    const elementosExtras: Record<string, ExtraElementConfig> = {};
+    const rawExtras =
+      pObj.elementosExtras && typeof pObj.elementosExtras === 'object'
+        ? (pObj.elementosExtras as Record<string, unknown>)
+        : {};
+    for (const [rawKey, rawVal] of Object.entries(rawExtras)) {
+      if (!rawVal || typeof rawVal !== 'object') continue;
+      const re = rawVal as Record<string, unknown>;
+      const id =
+        typeof re.id === 'string' && re.id.trim()
+          ? re.id.trim()
+          : rawKey.trim();
+      if (!id || Object.prototype.hasOwnProperty.call(PART_MAP, id)) continue;
+
+      const rawBone = typeof re.osso === 'string' ? re.osso : '';
+      const osso: JointId = Object.prototype.hasOwnProperty.call(BONE_MAP, rawBone)
+        ? (rawBone as JointId)
+        : EXTRA_ELEMENT_DEFAULTS.DEFAULT_BONE;
+      const imageDataUrl =
+        typeof re.imagem === 'string' && re.imagem.startsWith('data:image/')
+          ? re.imagem
+          : null;
+      const nome =
+        typeof re.nome === 'string' && re.nome.trim()
+          ? re.nome.trim()
+          : EXTRA_ELEMENT_DEFAULTS.DEFAULT_NAME;
+
+      elementosExtras[id] = {
+        id,
+        nome,
+        osso,
+        imageDataUrl,
+        imageWidth:
+          typeof re.larguraOriginal === 'number' && Number.isFinite(re.larguraOriginal)
+            ? re.larguraOriginal
+            : 0,
+        imageHeight:
+          typeof re.alturaOriginal === 'number' && Number.isFinite(re.alturaOriginal)
+            ? re.alturaOriginal
+            : 0,
+        fileName:
+          typeof re.nomeArquivo === 'string'
+            ? re.nomeArquivo
+            : imageDataUrl
+            ? `${nome}.png`
+            : null,
+        offsetX:
+          typeof re.offsetX === 'number' && Number.isFinite(re.offsetX) ? re.offsetX : 0,
+        offsetY:
+          typeof re.offsetY === 'number' && Number.isFinite(re.offsetY) ? re.offsetY : 0,
+        scale:
+          typeof re.escala === 'number' && Number.isFinite(re.escala) && re.escala > 0
+            ? re.escala
+            : 1,
+        rotation:
+          typeof re.rotacaoBase === 'number' && Number.isFinite(re.rotacaoBase)
+            ? re.rotacaoBase
+            : 0,
+        pivotX:
+          typeof re.pivoX === 'number' && Number.isFinite(re.pivoX)
+            ? re.pivoX
+            : EXTRA_ELEMENT_DEFAULTS.DEFAULT_PIVOT_X,
+        pivotY:
+          typeof re.pivoY === 'number' && Number.isFinite(re.pivoY)
+            ? re.pivoY
+            : EXTRA_ELEMENT_DEFAULTS.DEFAULT_PIVOT_Y,
+        visible: typeof re.visivel === 'boolean' ? re.visivel : true,
+      };
+    }
+
+    const validPartSet = new Set(Object.keys(PART_MAP));
+    const validExtraSet = new Set(Object.keys(elementosExtras));
     const rawLayers = Array.isArray(pObj.camadas) ? pObj.camadas : [];
-    const camadas: PartId[] = [];
+    const camadas: string[] = [];
     for (const item of rawLayers) {
-      if (typeof item === 'string' && validPartSet.has(item as PartId) && !camadas.includes(item as PartId)) {
-        camadas.push(item as PartId);
+      if (
+        typeof item === 'string' &&
+        (validPartSet.has(item) || validExtraSet.has(item)) &&
+        !camadas.includes(item)
+      ) {
+        camadas.push(item);
       }
     }
     for (const fallbackId of DEFAULT_LAYER_ORDER) {
       if (!camadas.includes(fallbackId)) {
         camadas.push(fallbackId);
+      }
+    }
+    for (const extraId of validExtraSet) {
+      if (!camadas.includes(extraId)) {
+        camadas.push(extraId);
       }
     }
 
@@ -443,6 +563,7 @@ export function parseImportedJson(
           : 1,
       camadas,
       pecas,
+      elementosExtras,
       animacoes:
         parsedAnims.length > 0
           ? parsedAnims

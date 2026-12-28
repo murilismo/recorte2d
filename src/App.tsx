@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CharacterModal } from './components/CharacterModal';
 import { TopBar } from './components/TopBar';
+import { isFixedPartId } from './core/constants';
 import {
   createBlankCharacter,
+  createExtraElement,
   duplicateCharacter,
+  duplicateExtraElement,
   loadCustomPresetsFromStorage,
   loadProjectsFromStorage,
   saveCustomPresetsToStorage,
@@ -14,11 +17,12 @@ import {
   AnimationPreset,
   AppTab,
   CharacterProject,
+  ExtraElementConfig,
   PartConfig,
-  PartId,
 } from './core/types';
 import { ExportacaoView } from './modules/exportacao/ExportacaoView';
 import { MesaView } from './modules/mesa/MesaView';
+import { LayerPatch } from './modules/oficina/OficinaCanvas';
 import { OficinaView } from './modules/oficina/OficinaView';
 
 export default function App() {
@@ -100,29 +104,113 @@ export default function App() {
   );
 
   const handleUpdatePart = useCallback(
-    (partId: PartId, patch: Partial<PartConfig>) => {
-      mutateActiveProject((p) => ({
-        ...p,
-        pecas: {
-          ...p.pecas,
-          [partId]: {
-            ...p.pecas[partId],
-            ...patch,
+    (layerId: string, patch: LayerPatch) => {
+      mutateActiveProject((p) => {
+        if (isFixedPartId(layerId)) {
+          const { nome: _nome, osso: _osso, ...partPatch } = patch;
+          return {
+            ...p,
+            pecas: {
+              ...p.pecas,
+              [layerId]: {
+                ...p.pecas[layerId],
+                ...(partPatch as Partial<PartConfig>),
+              },
+            },
+          };
+        }
+        const extras = p.elementosExtras ?? {};
+        const target = extras[layerId];
+        if (!target) return p;
+        return {
+          ...p,
+          elementosExtras: {
+            ...extras,
+            [layerId]: {
+              ...target,
+              ...(patch as Partial<ExtraElementConfig>),
+            },
           },
-        },
-      }));
+        };
+      });
     },
     [mutateActiveProject]
   );
 
   const handleReorderLayers = useCallback(
-    (newLayersBackToFront: PartId[]) => {
+    (newLayersBackToFront: string[]) => {
       mutateActiveProject((p) => ({
         ...p,
         camadas: newLayersBackToFront,
       }));
     },
     [mutateActiveProject]
+  );
+
+  const handleAddExtraElement = useCallback(() => {
+    const existingNames = Object.values(activeProject.elementosExtras ?? {}).map(
+      (e) => e.nome
+    );
+    const created = createExtraElement('elemento', existingNames, 'quadril');
+    mutateActiveProject((p) => ({
+      ...p,
+      elementosExtras: {
+        ...(p.elementosExtras ?? {}),
+        [created.id]: created,
+      },
+      camadas: [...p.camadas, created.id],
+    }));
+    showToast(`Elemento "${created.nome}" adicionado.`);
+    return created.id;
+  }, [activeProject.elementosExtras, mutateActiveProject, showToast]);
+
+  const handleDuplicateExtraElement = useCallback(
+    (extraId: string) => {
+      const extras = activeProject.elementosExtras ?? {};
+      const source = extras[extraId];
+      if (!source) return null;
+      const existingNames = Object.values(extras).map((e) => e.nome);
+      const copy = duplicateExtraElement(source, existingNames);
+      mutateActiveProject((p) => {
+        const idx = p.camadas.indexOf(extraId);
+        const nextLayers = [...p.camadas];
+        if (idx >= 0) {
+          nextLayers.splice(idx + 1, 0, copy.id);
+        } else {
+          nextLayers.push(copy.id);
+        }
+        return {
+          ...p,
+          elementosExtras: {
+            ...(p.elementosExtras ?? {}),
+            [copy.id]: copy,
+          },
+          camadas: nextLayers,
+        };
+      });
+      showToast(`Elemento duplicado como "${copy.nome}".`);
+      return copy.id;
+    },
+    [activeProject.elementosExtras, mutateActiveProject, showToast]
+  );
+
+  const handleDeleteExtraElement = useCallback(
+    (extraId: string) => {
+      const targetName = activeProject.elementosExtras?.[extraId]?.nome;
+      mutateActiveProject((p) => {
+        const nextExtras = { ...(p.elementosExtras ?? {}) };
+        delete nextExtras[extraId];
+        return {
+          ...p,
+          elementosExtras: nextExtras,
+          camadas: p.camadas.filter((id) => id !== extraId),
+        };
+      });
+      if (targetName) {
+        showToast(`Elemento "${targetName}" excluído.`);
+      }
+    },
+    [activeProject.elementosExtras, mutateActiveProject, showToast]
   );
 
   const handleUpdateAnimations = useCallback(
@@ -148,7 +236,7 @@ export default function App() {
   );
 
   const handleUploadImage = useCallback(
-    (partId: PartId, file: File) => {
+    (layerId: string, file: File) => {
       if (!file.type.startsWith('image/')) {
         showToast('Escolha um arquivo de imagem PNG transparente.');
         return;
@@ -162,7 +250,7 @@ export default function App() {
         }
         const img = new Image();
         img.onload = () => {
-          handleUpdatePart(partId, {
+          handleUpdatePart(layerId, {
             imageDataUrl: dataUrl,
             imageWidth: img.naturalWidth,
             imageHeight: img.naturalHeight,
@@ -259,6 +347,9 @@ export default function App() {
             onUpdatePart={handleUpdatePart}
             onReorderLayers={handleReorderLayers}
             onUploadImage={handleUploadImage}
+            onAddExtraElement={handleAddExtraElement}
+            onDuplicateExtraElement={handleDuplicateExtraElement}
+            onDeleteExtraElement={handleDeleteExtraElement}
           />
         )}
         {activeTab === 'mesa' && (

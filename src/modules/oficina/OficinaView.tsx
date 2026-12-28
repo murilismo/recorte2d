@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bone,
   Crosshair,
@@ -9,7 +9,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { APP_CONFIG, IK_CHAINS } from '../../core/constants';
+import { APP_CONFIG, IK_CHAINS, isFixedPartId } from '../../core/constants';
 import { clamp, createNeutralPose } from '../../core/kinematics';
 import {
   CharacterProject,
@@ -17,19 +17,20 @@ import {
   JointId,
   KinematicsMode,
   OficinaTool,
-  PartConfig,
-  PartId,
   PoseFrame,
 } from '../../core/types';
-import { OficinaCanvas } from './OficinaCanvas';
+import { LayerPatch, OficinaCanvas } from './OficinaCanvas';
 import { PartInspector } from './PartInspector';
 import { PartsLayerPanel } from './PartsLayerPanel';
 
 interface OficinaViewProps {
   project: CharacterProject;
-  onUpdatePart: (partId: PartId, patch: Partial<PartConfig>) => void;
-  onReorderLayers: (newLayersBackToFront: PartId[]) => void;
-  onUploadImage: (partId: PartId, file: File) => void;
+  onUpdatePart: (layerId: string, patch: LayerPatch) => void;
+  onReorderLayers: (newLayersBackToFront: string[]) => void;
+  onUploadImage: (layerId: string, file: File) => void;
+  onAddExtraElement: () => string;
+  onDuplicateExtraElement: (extraId: string) => string | null;
+  onDeleteExtraElement: (extraId: string) => void;
 }
 
 type MobileTab = 'pecas' | 'ajustes';
@@ -39,9 +40,12 @@ export const OficinaView: React.FC<OficinaViewProps> = ({
   onUpdatePart,
   onReorderLayers,
   onUploadImage,
+  onAddExtraElement,
+  onDuplicateExtraElement,
+  onDeleteExtraElement,
 }) => {
   const [tool, setTool] = useState<OficinaTool>('ajustar');
-  const [selectedPartId, setSelectedPartId] = useState<PartId>('torso');
+  const [selectedPartId, setSelectedPartId] = useState<string>('torso');
   const [selectedJointId, setSelectedJointId] = useState<JointId | null>(null);
   const [kinematicsMode, setKinematicsMode] = useState<KinematicsMode>('fk');
   const [ikBendFlips, setIkBendFlips] = useState<Partial<Record<IKChainId, 1 | -1>>>({});
@@ -85,7 +89,40 @@ export const OficinaView: React.FC<OficinaViewProps> = ({
     setSelectedJointId(null);
   };
 
-  const selectedConfig = project.pecas[selectedPartId];
+  // Garante seleção válida ao trocar de personagem ou excluir elemento extra
+  useEffect(() => {
+    const exists = isFixedPartId(selectedPartId)
+      ? Boolean(project.pecas[selectedPartId])
+      : Boolean(project.elementosExtras?.[selectedPartId]);
+    if (!exists) {
+      setSelectedPartId('torso');
+    }
+  }, [project.id, project.pecas, project.elementosExtras, selectedPartId]);
+
+  const handleAddExtra = () => {
+    const newId = onAddExtraElement();
+    setSelectedPartId(newId);
+    if (tool === 'testar') setTool('ajustar');
+    setMobileTab('ajustes');
+  };
+
+  const handleDuplicateExtra = (extraId: string) => {
+    const newId = onDuplicateExtraElement(extraId);
+    if (newId) {
+      setSelectedPartId(newId);
+      if (tool === 'testar') setTool('ajustar');
+      setMobileTab('ajustes');
+    }
+  };
+
+  const handleDeleteExtra = (extraId: string) => {
+    onDeleteExtraElement(extraId);
+    setSelectedPartId('torso');
+  };
+
+  const selectedConfig = isFixedPartId(selectedPartId)
+    ? project.pecas[selectedPartId]
+    : project.elementosExtras?.[selectedPartId] ?? project.pecas.torso;
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden lg:flex-row">
@@ -101,6 +138,7 @@ export const OficinaView: React.FC<OficinaViewProps> = ({
           onReorderLayers={onReorderLayers}
           onUpdatePart={onUpdatePart}
           onUploadImage={onUploadImage}
+          onAddExtraElement={handleAddExtra}
         />
       </aside>
 
@@ -292,6 +330,8 @@ export const OficinaView: React.FC<OficinaViewProps> = ({
             onFlipIKBend={handleFlipIKBend}
             onResetPose={handleResetPose}
             onUpdateJointAngle={handleUpdateJointAngle}
+            onDuplicateExtra={handleDuplicateExtra}
+            onDeleteExtra={handleDeleteExtra}
           />
         )}
       </aside>
@@ -335,6 +375,7 @@ export const OficinaView: React.FC<OficinaViewProps> = ({
               onReorderLayers={onReorderLayers}
               onUpdatePart={onUpdatePart}
               onUploadImage={onUploadImage}
+              onAddExtraElement={handleAddExtra}
             />
           ) : (
             selectedConfig && (
@@ -353,6 +394,8 @@ export const OficinaView: React.FC<OficinaViewProps> = ({
                 onFlipIKBend={handleFlipIKBend}
                 onResetPose={handleResetPose}
                 onUpdateJointAngle={handleUpdateJointAngle}
+                onDuplicateExtra={handleDuplicateExtra}
+                onDeleteExtra={handleDeleteExtra}
               />
             )
           )}
